@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Einfaches 2D-CAD</title>
+<meta name="claude:search" content="Ein einfaches 2D-CAD-Zeichenprogramm. Man zeichnet Linien, Rechtecke und Kreise mit Raster und Maßen, verschiebt und löscht sie. Sieht aus wie ein Reißbrett mit Werkzeugleiste.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef2f4;--bar:#fff;--ink:#17262f;--grid:#d3dee4;--grid2:#adc0ca;--acc:#c2185b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#102a3a;--bar:#0b1f2c;--ink:#e3f1f8;--grid:#1c3d51;--grid2:#2f5a74;--acc:#ffc247;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#102a3a;--bar:#0b1f2c;--ink:#e3f1f8;--grid:#1c3d51;--grid2:#2f5a74;--acc:#ffc247;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:14px system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:6px;background:var(--bar)}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--grid2);border-radius:4px;padding:7px 10px;cursor:pointer}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bar)}
+canvas{flex:1;min-height:0;width:100%;touch-action:none;cursor:crosshair}
+footer{padding:6px 10px;background:var(--bar);font-variant-numeric:tabular-nums}
+</style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CAD">
+<style>body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}</style>
+</head>
+<body>
+<nav>
+<button data-t="select">Auswählen (V)</button>
+<button data-t="line">Linie (L)</button>
+<button data-t="rect">Rechteck (R)</button>
+<button data-t="circle">Kreis (C)</button>
+<button data-t="pan">Ansicht (H)</button>
+<button id="del">Löschen</button>
+<button id="undo">Rückgängig</button>
+<button id="redo">Wiederholen</button>
+<button id="snap" aria-pressed="true">Raster-Fang</button>
+<button id="plus" aria-label="Vergrößern">+</button>
+<button id="minus" aria-label="Verkleinern">−</button>
+</nav>
+<canvas id="c" aria-label="Zeichenfläche"></canvas>
+<footer id="info">Zum Zeichnen auf der Fläche ziehen.</footer>
+<script>
+const c=document.getElementById('c'),g=c.getContext('2d'),info=document.getElementById('info');
+let shapes=[],past=[],future=[],tool='line',sel=-1,draft=null,drag=null,snap=true;
+let view={x:20,y:20,s:2},W=0,H=0;
+try{shapes=JSON.parse(localStorage.getItem('cad'))||[]}catch(e){}
+const copy=()=>JSON.stringify(shapes);
+function save(){try{localStorage.setItem('cad',copy())}catch(e){}}
+function commit(before){if(before!==copy()){past.push(before);future=[];save()}}
+function step(from,to){if(!from.length)return;to.push(copy());shapes=JSON.parse(from.pop());sel=-1;save();draw()}
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt=v=>v.toFixed(1).replace('.',',')+' mm';
+function label(s){
+ const dx=s.x2-s.x1,dy=s.y2-s.y1;
+ if(s.t==='rect')return fmt(Math.abs(dx))+' × '+fmt(Math.abs(dy));
+ if(s.t==='circle')return 'Ø '+fmt(2*Math.hypot(dx,dy));
+ return fmt(Math.hypot(dx,dy));
+}
+function draw(){
+ g.clearRect(0,0,W,H);
+ const {x,y,s}=view;
+ let m=10;while(m*s<8)m*=5;
+ g.lineWidth=1;
+ for(const [o,len,vert] of [[x,W,1],[y,H,0]]){
+  for(let i=Math.ceil(-o/s/m);i*m*s+o<len;i++){
+   const p=i*m*s+o;
+   g.strokeStyle=css(i%5?'--grid':'--grid2');
+   g.beginPath();
+   if(vert){g.moveTo(p,0);g.lineTo(p,H)}else{g.moveTo(0,p);g.lineTo(W,p)}
+   g.stroke();
+  }
+ }
+ const all=draft?[...shapes,draft]:shapes;
+ all.forEach((q,i)=>{
+  const a=q.x1*s+x,b=q.y1*s+y,d=q.x2*s+x,e=q.y2*s+y;
+  const hot=i===sel||q===draft;
+  g.strokeStyle=g.fillStyle=css(hot?'--acc':'--ink');
+  g.lineWidth=2;g.beginPath();
+  if(q.t==='line'){g.moveTo(a,b);g.lineTo(d,e)}
+  else if(q.t==='rect')g.rect(a,b,d-a,e-b);
+  else g.arc(a,b,Math.hypot(d-a,e-b),0,7);
+  g.stroke();
+  if(hot){g.font='13px system-ui';g.fillText(label(q),d+8,e-8)}
+ });
+}
+function pos(ev){
+ const r=c.getBoundingClientRect(),px=ev.clientX-r.left,py=ev.clientY-r.top;
+ let x=(px-view.x)/view.s,y=(py-view.y)/view.s;
+ if(snap){x=Math.round(x/5)*5;y=Math.round(y/5)*5}
+ return {x,y,px,py};
+}
+function segDist(px,py,a,b,d,e){
+ const vx=d-a,vy=e-b;
+ const t=Math.max(0,Math.min(1,((px-a)*vx+(py-b)*vy)/(vx*vx+vy*vy||1)));
+ return Math.hypot(px-a-t*vx,py-b-t*vy);
+}
+function hit(px,py){
+ const x=(px-view.x)/view.s,y=(py-view.y)/view.s,tol=12/view.s;
+ for(let i=shapes.length-1;i>=0;i--){
+  const {t,x1,y1,x2,y2}=shapes[i];
+  let d;
+  if(t==='line')d=segDist(x,y,x1,y1,x2,y2);
+  else if(t==='circle')d=Math.abs(Math.hypot(x-x1,y-y1)-Math.hypot(x2-x1,y2-y1));
+  else d=Math.min(segDist(x,y,x1,y1,x2,y1),segDist(x,y,x2,y1,x2,y2),segDist(x,y,x2,y2,x1,y2),segDist(x,y,x1,y2,x1,y1));
+  if(d<tol)return i;
+ }
+ return -1;
+}
+c.onpointerdown=ev=>{
+ if(!ev.isPrimary)return;
+ c.setPointerCapture(ev.pointerId);
+ const p=pos(ev);
+ if(tool==='pan'||ev.button===1)drag={pan:true,px:p.px,py:p.py};
+ else if(tool==='select'){
+  sel=hit(p.px,p.py);
+  if(sel>=0)drag={p,orig:{...shapes[sel]},before:copy()};
+  info.textContent=sel>=0?label(shapes[sel]):'Nichts ausgewählt.';
+ }else{sel=-1;draft={t:tool,x1:p.x,y1:p.y,x2:p.x,y2:p.y}}
+ draw();
+};
+c.onpointermove=ev=>{
+ if(!ev.isPrimary)return;
+ const p=pos(ev);
+ if(drag&&drag.pan){view.x+=p.px-drag.px;view.y+=p.py-drag.py;drag.px=p.px;drag.py=p.py}
+ else if(drag){
+  const o=drag.orig,dx=p.x-drag.p.x,dy=p.y-drag.p.y;
+  shapes[sel]={t:o.t,x1:o.x1+dx,y1:o.y1+dy,x2:o.x2+dx,y2:o.y2+dy};
+ }else if(draft){
+  draft.x2=p.x;draft.y2=p.y;
+  if(ev.shiftKey&&draft.t==='line'){
+   if(Math.abs(p.x-draft.x1)>Math.abs(p.y-draft.y1))draft.y2=draft.y1;else draft.x2=draft.x1;
+  }
+  info.textContent=label(draft);
+ }else{info.textContent='X '+fmt(p.x)+'   Y '+fmt(p.y);return}
+ draw();
+};
+c.onpointerup=c.onpointercancel=()=>{
+ if(draft&&(draft.x1!==draft.x2||draft.y1!==draft.y2)){const b=copy();shapes.push(draft);commit(b)}
+ if(drag&&drag.before)commit(drag.before);
+ draft=drag=null;draw();
+};
+function zoom(f,px=W/2,py=H/2){
+ const s=Math.max(.2,Math.min(30,view.s*f)),k=s/view.s;
+ view={s,x:px-(px-view.x)*k,y:py-(py-view.y)*k};draw();
+}
+c.addEventListener('wheel',ev=>{ev.preventDefault();zoom(ev.deltaY<0?1.15:1/1.15,ev.offsetX,ev.offsetY)},{passive:false});
+function setTool(t){
+ tool=t;
+ document.querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
+}
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>setTool(b.dataset.t));
+const $=id=>document.getElementById(id);
+function remove(){if(sel<0){info.textContent='Erst mit „Auswählen“ ein Objekt antippen.';return}const b=copy();shapes.splice(sel,1);sel=-1;commit(b);draw()}
+$('del').onclick=remove;
+$('undo').onclick=()=>step(past,future);
+$('redo').onclick=()=>step(future,past);
+$('snap').onclick=e=>{snap=!snap;e.target.setAttribute('aria-pressed',snap)};
+$('plus').onclick=()=>zoom(1.3);
+$('minus').onclick=()=>zoom(1/1.3);
+addEventListener('keydown',e=>{
+ const k=e.key.toLowerCase();
+ if(e.ctrlKey||e.metaKey){
+  if(k==='z'){e.preventDefault();e.shiftKey?step(future,past):step(past,future)}
+  if(k==='y'){e.preventDefault();step(future,past)}
+  return;
+ }
+ const t={v:'select',l:'line',r:'rect',c:'circle',h:'pan'}[k];
+ if(t)setTool(t);
+ if(k==='delete'||k==='backspace')remove();
+});
+function resize(){
+ const d=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;
+ c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);draw();
+}
+new ResizeObserver(resize).observe(c);
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
+new MutationObserver(draw).observe(document.documentElement,{attributes:true});
+setTool('line');
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
